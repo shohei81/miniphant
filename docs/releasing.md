@@ -72,7 +72,8 @@ ad-hoc signed version for another app and asks for its permissions again.
    `gh workflow run release.yml -f version=<version>` builds and checks every
    file of what is pushed to `main`, in about 20 minutes and what it waits for a Mac, without a tag or a
    release. Its files are there to try: `gh run download <run>`. Start it together with the
-   checks of that commit: the tag then finds the files there and builds nothing.
+   checks of that commit, those of the push to `main` and `scripts/mac-checks.sh`: when all
+   three have passed, the tag finds the files there and builds nothing.
 4. **Build.** On GitHub, by pushing the tag: go on at 6. Or here, with the
    signing variables of [the Mac](#the-mac-developer-id)
    in the environment and the [Android key](#the-android-release-key) in

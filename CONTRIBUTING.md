@@ -58,9 +58,11 @@ transcripts are recorded fixtures.
 `cargo-deny` and the network.
 
 **On GitHub** a push to `main` runs those that what is new can break and that need no Mac, and
-a pull request the Mac's as well. `gh workflow run ci.yml` runs everything: start it once, when
-a piece of work is done, and before a release. A run for which GitHub had no Mac starts
-again by itself.
+a pull request the Mac's as well. `gh workflow run ci.yml` runs all that need none: start it
+once, when a piece of work is done. **The Mac's** run on a Mac of yours meanwhile,
+`scripts/mac-checks.sh <commit>`, in a checkout of its own and in about six minutes; what
+became of them stands beside the commit on GitHub. Without a Mac, `gh workflow run ci.yml -f
+mac=true` asks GitHub for one. It often has none; the run then starts again by itself.
 
 **A newer Rust** is one number, in `rust-toolchain.toml` and `linux/test/Dockerfile`; a test
 holds the two together.

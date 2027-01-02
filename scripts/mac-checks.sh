@@ -13,13 +13,12 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 commit=$(git -C "$repo" rev-parse --verify "${1:-origin/main}^{commit}")
 cache=$HOME/Library/Caches/miniphant-checks
 tree=$cache/tree
-# One at a time: a second one would change the files under the first.
+# One at a time, as a second one would change the files under the first. The lock goes
+# with the process, however that ends.
 mkdir -p "$cache"
-if ! mkdir "$cache/busy" 2>/dev/null; then
-    echo "mac-checks: another one runs, or was cut off: rmdir $cache/busy" >&2
-    exit 1
+if [[ -z ${MAC_CHECKS_LOCKED:-} ]]; then
+    MAC_CHECKS_LOCKED=1 exec lockf -k "$cache/lock" "$0" "$commit"
 fi
-trap 'rmdir "$cache/busy"' EXIT
 
 if [[ ! -e $tree/.git ]]; then
     git -C "$repo" worktree prune

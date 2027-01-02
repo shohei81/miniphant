@@ -4,16 +4,22 @@ name: CI
 #
 # - A push to main runs those that need no Mac, for all that is new since the last
 #   green run. They have a machine at once.
-# - A pull request runs the Mac's as well.
-# - Started by hand it runs everything: `gh workflow run ci.yml`, once when a piece
-#   of work is done, and before a release.
+# - Started by hand it runs all of them: `gh workflow run ci.yml --ref <branch>`, once
+#   when a piece of work is done.
+# - A pull request runs the Mac's as well, and so does `-f mac=true` by hand.
 #
-# Whoever works on a Mac checks its parts there meanwhile, with `just changed`.
+# What needs a Mac runs on one of ours, `scripts/mac-checks.sh`, in six minutes: GitHub
+# has none free for one job in three, and takes sixteen.
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      mac:
+        description: On one of GitHub's Macs as well
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -137,14 +143,13 @@ jobs:
       - uses: extractions/setup-just@v4
       - run: just linux-check
 
-  # Everything that needs a Mac, on one: GitHub has none free for about one job in
-  # five, so three jobs rarely got theirs together. When there is none, again.yml
-  # starts this anew.
+  # Everything that needs a Mac, on one: three jobs rarely got theirs together. When
+  # there is none, again.yml starts this anew.
   mac:
     name: Hub, Mac app and iOS app (macos-26)
     needs: parts
     if: >-
-      github.event_name != 'push' && (contains(needs.parts.outputs.parts, 'rust-check')
+      (github.event_name == 'pull_request' || inputs.mac) && (contains(needs.parts.outputs.parts, 'rust-check')
       || contains(needs.parts.outputs.parts, 'apple-test') || contains(needs.parts.outputs.parts, 'ios-check')
       || contains(needs.parts.outputs.parts, 'mac-check'))
     runs-on: macos-26
