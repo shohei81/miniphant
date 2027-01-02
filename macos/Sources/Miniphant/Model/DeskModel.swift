@@ -3,6 +3,7 @@ import HubSession
 import LayoutRules
 import MphantFFI
 import Observation
+import PageRules
 
 /// How the window is worked: hands every key to the desk, keeps what the
 /// desk says is on show, and carries out what it asks for, on the hubs, in
@@ -1530,9 +1531,11 @@ final class DeskModel {
     private func work(_ page: UInt64, _ act: DeskPageAct) {
         if case .load(let session, let at, let again) = act {
             guard let machine = app.machine(id: session.machine) else { return }
-            let web = pages[page] ?? PageWeb(machine: machine.id) { [weak self] event in
-                self?.hears(event, of: page)
-            }
+            let web =
+                pages[page]
+                ?? PageWeb(machine: machine.id) { [weak self] event in
+                    self?.hears(event, of: page)
+                }
             pages[page] = web
             return web.load(at, of: session.session, on: machine, again: again)
         }
@@ -1552,7 +1555,9 @@ final class DeskModel {
                 guard let image else { return }
                 Task {
                     let file = await Task.detached { PagePicture.file(of: image) }.value
-                    if let file { self?.attach([file], to: (draft, machine)) }
+                    if let file {
+                        self?.attach([.data(file.data, name: file.name)], to: (draft, machine))
+                    }
                 }
             }
         }
@@ -1569,7 +1574,9 @@ final class DeskModel {
             desk.pageFound(page: page, found: found)
             refresh()
         case .pressed:
-            guard let window = shown.windows.first(where: { $0.page?.number == page }) else { return }
+            guard let window = shown.windows.first(where: { $0.page?.number == page }) else {
+                return
+            }
             click(.window(window: window.id, part: window.part))
         case .writes:
             guard let window = focusedWindow, window.page?.number == page else { return }

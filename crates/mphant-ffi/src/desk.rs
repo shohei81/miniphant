@@ -69,7 +69,6 @@ pub type DeskPageAct = mphant_desk::PageAct;
 pub type DeskPageAt = mphant_desk::PageAt;
 pub type DeskPageSaid = mphant_desk::PageSaid;
 pub type DeskPageShown = mphant_desk::PageShown;
-pub type DeskPageSpan = mphant_desk::PageSpan;
 pub type DeskPageTrouble = mphant_desk::PageTrouble;
 pub type DeskPaint = mphant_desk::Paint;
 pub type DeskPaintedSpan = mphant_desk::Span;
@@ -1353,17 +1352,6 @@ pub struct DeskPageSaid {
     /// There is something to go back to in it, and forward.
     pub back: bool,
     pub forward: bool,
-}
-
-/// A piece of a text that leads to a page, for the apps to draw as a link.
-#[uniffi::remote(Record)]
-pub struct DeskPageSpan {
-    /// In characters (grapheme clusters).
-    pub start: u32,
-    /// Up to but not including.
-    pub end: u32,
-    /// For [`DeskClick::Link`], or the path of a file.
-    pub link: String,
 }
 
 #[uniffi::remote(Enum)]
@@ -3464,14 +3452,6 @@ fn harness(harness: Harness) -> mphant_desk::Harness {
 #[uniffi::export]
 pub fn config_template() -> String {
     mphant_desk::config::TEMPLATE.to_owned()
-}
-
-/// What of a text leads to a page of the session's machine, to draw as links. An
-/// HTML file only where the text is code: in a sentence its name is mostly just a
-/// name.
-#[uniffi::export]
-pub fn desk_page_spans(text: String, code: bool) -> Vec<DeskPageSpan> {
-    mphant_desk::page_spans(&text, code)
 }
 
 /// Reads keys as the configuration writes them (`<C-w>v`, `super+shift+d`);

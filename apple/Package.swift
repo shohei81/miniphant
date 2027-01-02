@@ -20,6 +20,8 @@ let rules = [
     "LayoutRules",
     // What a failed Check connection asks to look at.
     "ConnectionRules",
+    // Where the web view of a page may go, and the picture of one for an agent.
+    "PageRules",
 ]
 
 let package = Package(

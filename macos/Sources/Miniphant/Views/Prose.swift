@@ -1,4 +1,5 @@
 import AppKit
+import HubSession
 import SwiftUI
 
 /// A text of a conversation: which message or step it is of, and the how
@@ -509,7 +510,7 @@ final class ProseView: NSView {
             guard patch else {
                 result.append(NSAttributedString(string: text, attributes: plain))
                 // A server says in its output where it is.
-                for page in Markdown.pages(in: text, code: false) {
+                for page in pagesNamed(in: text, code: false) {
                     let start = text.index(text.startIndex, offsetBy: page.range.lowerBound)
                     let end = text.index(start, offsetBy: page.range.count)
                     result.addAttributes(

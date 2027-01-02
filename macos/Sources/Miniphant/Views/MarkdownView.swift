@@ -1,4 +1,5 @@
 import AppKit
+import HubSession
 import MphantFFI
 import SwiftUI
 
@@ -596,28 +597,12 @@ enum Markdown {
     private static func linkPages(in text: inout AttributedString) {
         for run in text.runs where run.link == nil {
             let isCode = run.inlinePresentationIntent?.contains(.code) == true
-            for page in pages(in: String(text[run.range].characters), code: isCode) {
+            for page in pagesNamed(in: String(text[run.range].characters), code: isCode) {
                 let start = text.characters.index(
                     run.range.lowerBound, offsetBy: page.range.lowerBound)
                 let end = text.characters.index(start, offsetBy: page.range.count)
                 text[start..<end].link = page.link
             }
-        }
-    }
-
-    /// The pages of the session's machine that a text names, each by its characters.
-    /// `code`: all of it is a name or a command, and no output.
-    static func pages(in text: String, code: Bool) -> [(range: Range<Int>, link: URL)] {
-        // Most say nothing of the kind.
-        guard ["localhost:", "0.0.", "[::", ".htm"].contains(where: text.contains) else {
-            return []
-        }
-        return deskPageSpans(text: text, code: code).compactMap { span in
-            let link =
-                URL(string: span.link)
-                ?? span.link.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
-                .flatMap(URL.init(string:))
-            return link.map { (Int(span.start)..<Int(span.end), $0) }
         }
     }
 

@@ -680,22 +680,3 @@ private func browsing() async throws -> App {
     try await wait { desk.shown.windows[1].page?.here == true }
     #expect(desk.shown.windows[1].page?.trouble == nil)
 }
-
-@Test func thePictureOfAPageIsAsLargeAsAnAgentCanUse() throws {
-    func image(_ width: Int, _ height: Int, noise: Bool = false) throws -> CGImage {
-        let context = try #require(
-            CGContext(
-                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        if noise, let data = context.data {
-            arc4random_buf(data, context.bytesPerRow * height)
-        }
-        return try #require(context.makeImage())
-    }
-    let wide = try #require(PagePicture.fitted(try image(3000, 1500)))
-    #expect(wide.width == 2000 && wide.height == 1000)
-    #expect(PagePicture.fitted(try image(780, 1600))?.height == 1600)
-    #expect(PagePicture.file(of: try image(780, 1600))?.name == "page.png")
-    #expect(PagePicture.file(of: try image(1200, 1200, noise: true))?.name == "page.jpg")
-}

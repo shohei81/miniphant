@@ -82,6 +82,27 @@ pub fn page_link(link: String, folder: Option<String>) -> Option<PageLink> {
     pages::page_link(&link, folder.as_deref())
 }
 
+pub type PageSpan = mphant_desk::PageSpan;
+
+/// A piece of a text that leads to a page, for the apps to draw as a link.
+#[uniffi::remote(Record)]
+pub struct PageSpan {
+    /// In characters (grapheme clusters).
+    pub start: u32,
+    /// Up to but not including.
+    pub end: u32,
+    /// For [`page_link`]: an address, or the path of a file.
+    pub link: String,
+}
+
+/// What of a text leads to a page of the session's machine, to draw as links. An
+/// HTML file only where the text is code: in a sentence its name is mostly just a
+/// name.
+#[uniffi::export]
+pub fn page_spans(text: String, code: bool) -> Vec<PageSpan> {
+    mphant_desk::page_spans(&text, code)
+}
+
 /// The way from this device's web view to the machine's pages. It is open until
 /// the app lets the object go.
 #[derive(uniffi::Object)]

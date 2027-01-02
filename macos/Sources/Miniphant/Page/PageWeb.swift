@@ -2,6 +2,7 @@ import AppKit
 import HubSession
 import MphantFFI
 import Observation
+import PageRules
 import WebKit
 
 /// A page's web view. It does what the desk asks of it and tells what becomes of it.
@@ -124,11 +125,11 @@ final class PageWeb: NSObject {
 
     private func go(to url: URL, again: Bool) {
         tell(.leads(url.absoluteString))
-        led = Self.origin(of: url)
+        led = PageWay.origin(of: url)
         if let led { known.insert(led) }
         silenced = false
         asked = 0
-        if again, said != nil, let now = view.url, Self.origin(of: now) == led {
+        if again, said != nil, let now = view.url, PageWay.origin(of: now) == led {
             view.reload()
         } else {
             view.load(URLRequest(url: url))
@@ -245,7 +246,9 @@ final class PageWeb: NSObject {
     // MARK: - What becomes of it
 
     private func watch() {
-        func on<Value>(_ path: KeyPath<PageWebView, Value>, _ change: @escaping @MainActor () -> Void)
+        func on<Value>(
+            _ path: KeyPath<PageWebView, Value>, _ change: @escaping @MainActor () -> Void
+        )
             -> NSKeyValueObservation
         {
             view.observe(path) { _, _ in MainActor.assumeIsolated(change) }
@@ -272,19 +275,6 @@ final class PageWeb: NSObject {
         said = now
         tell(.said(now))
     }
-
-    /// `http://localhost:5173` of an address there.
-    static func origin(of url: URL) -> String? {
-        guard let scheme = url.scheme, let host = url.host(percentEncoded: false) else {
-            return nil
-        }
-        let port = url.port ?? (scheme == "https" ? 443 : 80)
-        return "\(scheme)://\(host):\(port)"
-    }
-
-    static func isLoopback(_ host: String) -> Bool {
-        ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host.lowercased())
-    }
 }
 
 // MARK: - Where it may go
@@ -293,27 +283,28 @@ extension PageWeb: WKNavigationDelegate {
     func webView(
         _ webView: WKWebView, decidePolicyFor action: WKNavigationAction
     ) async -> WKNavigationActionPolicy {
-        guard let url = action.request.url, let scheme = url.scheme?.lowercased() else {
-            return .cancel
-        }
+        guard let url = action.request.url else { return .cancel }
         // Files are not brought here by a page.
         if action.shouldPerformDownload { return .cancel }
         // A new window: `createWebViewWith` has it.
         guard let frame = action.targetFrame else { return .allow }
-        guard frame.isMainFrame else {
-            return ["http", "https", "about", "blob", "data"].contains(scheme) ? .allow : .cancel
-        }
-        let origin = Self.origin(of: url)
-        if ["about", "blob"].contains(scheme) || origin == led { return .allow }
-        if action.navigationType == .backForward, let origin, known.contains(origin) {
-            led = origin
+        let isBack = action.navigationType == .backForward
+        let way = PageWay.to(
+            url, isWhole: frame.isMainFrame, method: action.request.httpMethod ?? "GET",
+            isBack: isBack, led: led, known: known)
+        switch way {
+        case .here:
+            if isBack, frame.isMainFrame, let origin = PageWay.origin(of: url),
+                known.contains(origin)
+            {
+                led = origin
+            }
             return .allow
+        case .asked:
+            goes(to: url, by: action)
+            return .cancel
+        case .nowhere: return .cancel
         }
-        let method = action.request.httpMethod ?? "GET"
-        // A form for another port goes there as it is: it could not be sent again.
-        if method != "GET", let host = url.host(), Self.isLoopback(host) { return .allow }
-        goes(to: url, by: action)
-        return .cancel
     }
 
     private func goes(to url: URL, by action: WKNavigationAction) {
@@ -371,7 +362,7 @@ extension PageWeb: WKNavigationDelegate {
         let space = challenge.protectionSpace
         // A program on one's own machine signs its certificate itself.
         guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-            Self.isLoopback(space.host), let trust = space.serverTrust
+            PageWay.isLoopback(space.host), let trust = space.serverTrust
         else { return (.performDefaultHandling, nil) }
         return (.useCredential, URLCredential(trust: trust))
     }
@@ -385,7 +376,11 @@ extension PageWeb: WKUIDelegate {
         for action: WKNavigationAction, windowFeatures _: WKWindowFeatures
     ) -> WKWebView? {
         guard let url = action.request.url else { return nil }
-        if Self.origin(of: url) == led { view.load(action.request) } else { goes(to: url, by: action) }
+        if PageWay.origin(of: url) == led {
+            view.load(action.request)
+        } else {
+            goes(to: url, by: action)
+        }
         return nil
     }
 
