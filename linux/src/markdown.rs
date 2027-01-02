@@ -547,7 +547,7 @@ fn addresses(text: &str) -> Vec<(Range<usize>, String)> {
 /// is gone.
 fn links_first(label: &gtk::Label) {
     label.connect_realize(|label| {
-        label.first_accessible_child();
+        let _ = label.first_accessible_child();
     });
 }
 
