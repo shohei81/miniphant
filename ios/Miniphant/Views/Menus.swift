@@ -131,6 +131,8 @@ private struct MenuItem: View {
     let modifiers: EventModifiers
     let isOn: @MainActor (AppModel) -> Bool
     let action: @MainActor (AppModel) -> Void
+    /// How often it looked again.
+    @ViewState private var looks = 0
 
     init(
         model: AppModel, title: LocalizedStringKey, key: KeyEquivalent,
@@ -150,7 +152,19 @@ private struct MenuItem: View {
         Button(title) { action(model) }
             // As it is in the table, whatever the keyboard's layout.
             .keyboardShortcut(key, modifiers: modifiers, localization: .custom)
+            .disabled(!isThere)
+    }
+
+    /// The menus draw an item while the model is still about to change, so it looks once
+    /// more when the change is made.
+    private var isThere: Bool {
+        withObservationTracking {
             // Nothing is opened behind the lock, nor under a question.
-            .disabled(!isOn(model) || !model.active || model.card != nil)
+            isOn(model) && model.active && model.card == nil
+        } onChange: { [looks = $looks, seen = looks] in
+            Task { @MainActor in
+                if looks.wrappedValue == seen { looks.wrappedValue += 1 }
+            }
+        }
     }
 }
