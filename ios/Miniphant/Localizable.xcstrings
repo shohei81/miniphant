@@ -1167,6 +1167,16 @@
         }
       }
     },
+    "Back in the page" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ページを戻る"
+          }
+        }
+      }
+    },
     "Back to the answers" : {
       "localizations" : {
         "ja" : {

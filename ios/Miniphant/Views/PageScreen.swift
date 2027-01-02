@@ -72,8 +72,9 @@ struct PageScreen: View {
     let model: AppModel
     let machine: HubSession
     let session: Session
-    /// It is being told of.
+    /// How often it was told of.
     @ViewState private var takes = 0
+    @Environment(\.column) private var column
 
     private struct Due: Equatable {
         let at: Date?
@@ -122,7 +123,7 @@ struct PageScreen: View {
             try? await Task.sleep(for: .seconds(max(due.timeIntervalSinceNow, 0)))
             if !Task.isCancelled { page.load() }
         }
-        .page(back: .x, keepsSwipe: page.canGoBack) {
+        .page(back: .x, swipe: page.canGoBack ? { page.goBack() } : nil) {
             PageTitle(
                 name: name, detail: status ?? (name == page.place.short ? nil : page.place.short))
         }
@@ -135,6 +136,10 @@ struct PageScreen: View {
 
     private func buttons(_ page: OpenPage) -> some View {
         Capsules {
+            // Elsewhere there is the swipe, and less room.
+            if page.canGoBack, column?.isWide == true {
+                IconButton(.arrowLeft, "Back in the page", size: 20) { page.goBack() }
+            }
             IconButton(.refresh, "Reload", size: 20) { page.reload() }
             if machine.control, model.agent(for: ref) != nil {
                 IconButton(.messageSquare, "Tell the agent", size: 20) {

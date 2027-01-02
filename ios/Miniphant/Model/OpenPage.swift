@@ -93,6 +93,8 @@ final class OpenPage: NSObject {
     /// How far down the user was, and where to go once the page is there again.
     @ObservationIgnored private var above = CGPoint.zero
     @ObservationIgnored private var returns: CGPoint?
+    /// Where the user was before the page went to its top, and when that was.
+    @ObservationIgnored private var jumped = (from: CGPoint.zero, at: Date.distantPast)
     /// A file that is not where it was named was looked for.
     @ObservationIgnored private var sought = false
     @ObservationIgnored private var answering: CheckedContinuation<String?, Never>?
@@ -310,7 +312,6 @@ final class OpenPage: NSObject {
         let web = PageWebView(frame: .zero, configuration: configuration)
         web.navigationDelegate = self
         web.uiDelegate = self
-        web.allowsBackForwardNavigationGestures = true
         web.allowsLinkPreview = false
         web.isFindInteractionEnabled = true
         // For who makes the page.
@@ -396,7 +397,10 @@ final class OpenPage: NSObject {
     private func scrolled() {
         guard let scroll = web?.scrollView, state == .here, !pending else { return }
         if scroll.isTracking { returns = nil }
-        if returns == nil, left == nil { above = scroll.contentOffset }
+        guard returns == nil, left == nil else { return }
+        let now = scroll.contentOffset
+        if now.y <= -scroll.adjustedContentInset.top, now.y < above.y { jumped = (above, .now) }
+        above = now
     }
 
     /// To where the user was, as soon as the page is that long again.
@@ -407,21 +411,23 @@ final class OpenPage: NSObject {
             - scroll.bounds.height
         guard scroll.bounds.height > 0, most >= returns.y else { return }
         scroll.contentOffset = returns
+        above = returns
         if web?.isLoading == false { self.returns = nil }
     }
 
     /// What is on show, for an agent, and what is selected in it.
     func capture() async -> (picture: PickedFile?, selected: String) {
         guard let web, state == .here else { return (nil, "") }
-        let selected = await web.selected()
-        let configuration = WKSnapshotConfiguration()
-        configuration.afterScreenUpdates = false
+        // Of the screen, not of the page, which may hang: then that is what is told.
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
         // No finer than a normal screen of twice as many pixels as points.
-        let scale = web.traitCollection.displayScale
-        configuration.snapshotWidth = (web.bounds.width * min(1, 2 / scale)) as NSNumber
-        guard let image = try? await web.takeSnapshot(configuration: configuration).cgImage else {
-            return (nil, selected)
+        format.scale = min(2, web.traitCollection.displayScale)
+        let screen = UIGraphicsImageRenderer(bounds: web.bounds, format: format).image { _ in
+            web.drawHierarchy(in: web.bounds, afterScreenUpdates: false)
         }
+        let selected = await web.selected()
+        guard let image = screen.cgImage else { return (nil, selected) }
         let picture = await Task.detached { () -> PickedFile? in
             guard let file = PagePicture.file(of: image) else { return nil }
             return PickedFile(
@@ -456,6 +462,8 @@ extension OpenPage: WKNavigationDelegate {
             {
                 led = origin
             }
+            // What a script puts into the page again comes too late for the web view itself.
+            if frame.isMainFrame, action.navigationType == .reload { returns = above }
             return .allow
         case .asked:
             goes(to: url)
@@ -498,7 +506,11 @@ extension OpenPage: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit _: WKNavigation!) { came() }
 
-    func webView(_ webView: WKWebView, didFinish _: WKNavigation!) { goesBack() }
+    func webView(_ webView: WKWebView, didFinish _: WKNavigation!) {
+        goesBack()
+        // It may be shorter now.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.returns = nil }
+    }
 
     func webView(
         _ webView: WKWebView, didFailProvisionalNavigation _: WKNavigation!,
@@ -518,7 +530,8 @@ extension OpenPage: WKNavigationDelegate {
         ended = .now
         // iOS takes the memory of one that nobody sees.
         if left == nil, isAgain { return fails(.stopped) }
-        returns = above
+        // The web view went to its top just before it said so.
+        returns = jumped.at.timeIntervalSinceNow > -1 ? jumped.from : above
         drop()
         state = .loading
         due = .now

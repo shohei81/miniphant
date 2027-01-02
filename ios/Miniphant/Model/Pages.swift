@@ -2,6 +2,7 @@ import Foundation
 import HubSession
 import MphantFFI
 import PageRules
+import SwiftUI
 
 // Pages: what programs of a session's machine serve there on its loopback, and the
 // HTML files in the session's folder. `OpenPage` has the web view.
@@ -242,7 +243,10 @@ extension AppModel {
         let conversation = Screen.session(ref)
         if !columns.inSight.contains(conversation), let at = path.lastIndex(of: conversation) {
             openPage?.waits = true
-            path = Array(path[...at])
+            // At once: a keyboard that comes while the page slides away covers the field.
+            var change = Transaction()
+            change.disablesAnimations = true
+            withTransaction(change) { path = Array(path[...at]) }
         }
         call(.screen(conversation))
     }

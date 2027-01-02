@@ -929,12 +929,12 @@ private struct SwipesBack: UIViewControllerRepresentable {
     /// Of its column.
     let isFirst: Bool
     /// What is on the page goes back by it first.
-    let isTaken: Bool
+    let instead: (() -> Void)?
 
     func makeUIViewController(context: Context) -> Controller { Controller() }
     func updateUIViewController(_ controller: Controller, context: Context) {
         controller.isFirst = isFirst
-        controller.isTaken = isTaken
+        controller.instead = instead
     }
 
     final class Controller: UIViewController, UIGestureRecognizerDelegate {
@@ -944,11 +944,16 @@ private struct SwipesBack: UIViewControllerRepresentable {
         }
 
         var isFirst = false
-        var isTaken = false
+        var instead: (() -> Void)?
 
         func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
             // On the first page there is nowhere to go, and trying hangs.
-            !isFirst && !isTaken && (navigationController?.viewControllers.count ?? 0) > 1
+            guard !isFirst, (navigationController?.viewControllers.count ?? 0) > 1 else {
+                return false
+            }
+            guard let instead else { return true }
+            instead()
+            return false
         }
 
         /// Not only once nothing below wants the touch any more.
@@ -963,7 +968,7 @@ private struct Page<Title: View>: ViewModifier {
     /// `nil` on the first pages.
     let back: Symbol?
     let goBack: (() -> Void)?
-    let keepsSwipe: Bool
+    let swipe: (() -> Void)?
     let title: Title
     @Environment(\.palette) private var palette
     @Environment(\.column) private var column
@@ -980,7 +985,7 @@ private struct Page<Title: View>: ViewModifier {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { Rectangle().fill(Theme.background).ignoresSafeArea() }
             .background {
-                SwipesBack(isFirst: isFirst, isTaken: keepsSwipe).frame(width: 0, height: 0)
+                SwipesBack(isFirst: isFirst, instead: swipe).frame(width: 0, height: 0)
                     .accessibilityHidden(true)
             }
             .toolbarBackground(Color(hex: palette.background), for: .navigationBar)
@@ -1013,13 +1018,13 @@ private struct Page<Title: View>: ViewModifier {
 }
 
 extension View {
-    /// A page on the app's ground, under a header of the same colour. `keepsSwipe`: the
-    /// swipe from the edge is for what is on it.
+    /// A page on the app's ground, under a header of the same colour. `swipe`: what the
+    /// swipe from the edge does instead of going back.
     func page<Title: View>(
-        back: Symbol? = .chevronLeft, keepsSwipe: Bool = false, goBack: (() -> Void)? = nil,
+        back: Symbol? = .chevronLeft, goBack: (() -> Void)? = nil, swipe: (() -> Void)? = nil,
         @ViewBuilder title: () -> Title
     ) -> some View {
-        modifier(Page(back: back, goBack: goBack, keepsSwipe: keepsSwipe, title: title()))
+        modifier(Page(back: back, goBack: goBack, swipe: swipe, title: title()))
     }
 
     func page(_ title: String, detail: String? = nil, back: Symbol? = .chevronLeft) -> some View {

@@ -224,6 +224,8 @@ is made anew when it changes its column, and keeps its state in `OpenSession`.
 `OpenPage` is the one page that is open: its web view, and the way to its machine. The model
 has it, so that it goes from column to column and stays while the user writes about it. What
 a page may do is in there and in `../apple/Sources/PageRules`, which the Mac app has, too.
+App Transport Security leaves the device's own loopback alone (tried on iOS 17.5, 18.6 and
+26.5), so `Info.plist` needs no exception for pages.
 
 | Path | What |
 | --- | --- |
