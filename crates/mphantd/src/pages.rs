@@ -143,7 +143,9 @@ fn find(roots: &[Root], user: &Path, hub: &Path) -> BTreeMap<u16, Found> {
         let Some(started) = agents::started(pid) else {
             continue;
         };
-        if agents::program(pid).is_some_and(|name| OURS.contains(&&*name)) {
+        let is_ours = agents::program(pid).is_some_and(|name| OURS.contains(&&*name));
+        // What an agent itself listens at is there for its own parts.
+        if is_ours || agents::is_agent(pid) {
             continue;
         }
         let cwd = agents::folder(pid);

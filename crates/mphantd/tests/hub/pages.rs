@@ -2,6 +2,7 @@
 //! servers, the real hub, and the way there through the client core.
 
 use std::fs;
+use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -821,6 +822,7 @@ async fn what_an_agent_serves_is_listed_with_its_session() {
         taken.local_addr().unwrap().port()
     };
     let (one, two, three) = (free().await, free().await, free().await);
+    let parts = free().await;
     // Python's own command asks for this machine's name first, which a Mac may
     // take half a minute over.
     let script = home.user().join("serve.py");
@@ -847,12 +849,30 @@ async fn what_an_agent_serves_is_listed_with_its_session() {
         .stderr(std::process::Stdio::null())
         .spawn()
         .unwrap();
+    // An agent that listens there itself, for its own parts: that is no page. Perl,
+    // unlike Python, goes by the name it is given on a Mac, too.
+    let listens = "use IO::Socket::INET; \
+        my $all = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => $ARGV[0], Listen => 9) or die; \
+        while (my $one = $all->accept) { sysread($one, my $asked, 4096); \
+        print $one \"HTTP/1.1 200 OK\\r\\n\\r\\n<title>Parts</title>\"; close $one }";
+    let mut agent = std::process::Command::new("perl")
+        .arg0("claude")
+        .args(["-e", listens, &parts.to_string()])
+        .current_dir(&elsewhere)
+        .spawn()
+        .unwrap();
+    let answers = async {
+        while TcpStream::connect(("127.0.0.1", parts)).await.is_err() {
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(WAIT, answers).await.unwrap();
     let aside = Server::start().await;
     let mut last = Vec::new();
     let list = async {
         loop {
             last = phone.pages(None).await.unwrap().unwrap();
-            last.retain(|page| [one, two, three, aside.port].contains(&page.port));
+            last.retain(|page| [one, two, three, parts, aside.port].contains(&page.port));
             if last.len() == 3 && last.iter().all(|page| page.title.is_some()) {
                 return;
             }
@@ -873,8 +893,10 @@ async fn what_an_agent_serves_is_listed_with_its_session() {
             (three, &Some(session.clone()))
         );
     }
-    let _ = alone.kill();
-    let _ = alone.wait();
+    for other in [&mut alone, &mut agent] {
+        let _ = other.kill();
+        let _ = other.wait();
+    }
     let list = last;
     assert!(
         found.is_ok(),
