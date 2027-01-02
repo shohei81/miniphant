@@ -1,0 +1,42 @@
+{
+  "name": "Miniphant",
+  "identifier": "dev.miniphant.source",
+  "subtitle": "Your coding agents, from your phone.",
+  "description": "Miniphant runs coding agents such as Claude Code and Codex on your own computers, and answers them from anywhere. Each new version is offered here as an update.",
+  "website": "https://shohei81.github.io/miniphant/",
+  "iconURL": "https://shohei81.github.io/miniphant/icon.png",
+  "tintColor": "#3663C3",
+  "apps": [
+    {
+      "name": "Miniphant",
+      "bundleIdentifier": "dev.miniphant.ios",
+      "developerName": "shohei81",
+      "subtitle": "Your coding agents, from your phone.",
+      "localizedDescription": "See what your coding agents do, answer what they ask, and start new ones, on an iPhone or an iPad. The agents run on your own Mac or Linux computer, where Miniphant is installed, too: shohei81.github.io/miniphant says how. The phone talks to that computer directly, on the same network or over Tailscale or SSH. There is no account and no server in between.\n\nClaude Code、Codexなどのコーディングエージェントの様子を見て、質問に答え、新しく始められます。エージェントは、Miniphantを入れた自分のMacやLinuxで動きます。",
+      "iconURL": "https://shohei81.github.io/miniphant/icon.png",
+      "tintColor": "#3663C3",
+      "category": "developer",
+      "versions": [
+        {
+          "version": "0.1.21",
+          "buildVersion": "1",
+          "date": "2027-01-02T00:06:03Z",
+          "localizedDescription": "github.com/shohei81/miniphant/releases/tag/v0.1.21",
+          "downloadURL": "https://github.com/shohei81/miniphant/releases/download/v0.1.21/Miniphant-0.1.21.ipa",
+          "size": 9422843,
+          "sha256": "1a3efc6c0a2170d94940ea172a56352f0b893e4f10f5f949999507cf52135a3a",
+          "minOSVersion": "17.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSCameraUsageDescription": "Miniphant reads the code a machine shows to connect to it, and takes photos you attach to a message.",
+          "NSFaceIDUsageDescription": "Miniphant asks for Face ID to open the app when you lock it.",
+          "NSLocalNetworkUsageDescription": "Miniphant connects to your machines on the same network. Without this, it reaches them over Tailscale only."
+        }
+      }
+    }
+  ],
+  "news": []
+}

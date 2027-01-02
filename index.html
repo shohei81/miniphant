@@ -141,6 +141,11 @@
       <p>Each agent runs in its own interface, in a real terminal, one key away. What only it can show, such as its
         model picker, appears live over the conversation. Its own settings are never changed.</p>
 
+      <h3>See what they make</h3>
+      <p>A page an agent serves, or slides it wrote, open beside the conversation: on the Mac, and on a phone with
+        Android, whichever machine they run on. One click puts the page's picture into your message, to say what should
+        change.</p>
+
       <h3>Terminals that go on</h3>
       <p>A small hub on each machine keeps the sessions. Close the app, update it, restart the hub: nothing stops.
         Restart the computer: they come back where they stood, each agent with its conversation.</p>
@@ -221,7 +226,7 @@
       <h2>Download</h2>
       <p>On a Mac or Linux, one command installs the hub and, on a desktop, the app. The hub runs where your coding
         agents run; a phone gets only the app. Miniphant is young, and its releases are pre-releases so far (the latest
-        is 0.1.20): <a href="https://github.com/shohei81/miniphant/issues">tell us</a> when something goes wrong.</p>
+        is 0.1.21): <a href="https://github.com/shohei81/miniphant/issues">tell us</a> when something goes wrong.</p>
       <div class="code"><code>curl -fsSL https://shohei81.github.io/miniphant/install.sh | sh</code></div>
       <p>It checks every download against the release's checksums and installs for your user only. <a
           href="https://github.com/shohei81/miniphant/blob/main/docs/install.md">The install guide</a> covers its
@@ -237,7 +242,7 @@
             <b>Start</b> and choose a folder.
           </p>
           <p>Or download the <a
-              href="https://github.com/shohei81/miniphant/releases/download/v0.1.20/Miniphant-0.1.20.dmg">disk image</a>
+              href="https://github.com/shohei81/miniphant/releases/download/v0.1.21/Miniphant-0.1.21.dmg">disk image</a>
             and drag Miniphant to Applications. Apple has not checked that one, so macOS refuses it the first time: try
             to
             open it, then choose <b>Open Anyway</b> in System Settings ›
@@ -246,13 +251,14 @@
         <div class="card" id="phone">
           <h3>Android</h3>
           <p class="sub">Android 8 or later.</p>
-          <p><b>From Google Play, as a tester.</b> <a href="https://groups.google.com/g/miniphant-testers">Join the testers' group</a>, then <a
-              href="https://play.google.com/apps/testing/dev.miniphant.app">become a tester</a> with the same Google account
+          <p><b>From Google Play, as a tester.</b> <a href="https://groups.google.com/g/miniphant-testers">Join the
+              testers' group</a>, then <a href="https://play.google.com/apps/testing/dev.miniphant.app">become a
+              tester</a> with the same Google account
             and install it from there. Only after 12 people have stayed in the test for 14 days may it be opened to
             everybody, so this helps, too.</p>
           <p><b>Or the APK</b>, without an account:</p>
           <p class="actions"><a class="btn"
-              href="https://github.com/shohei81/miniphant/releases/download/v0.1.20/Miniphant-0.1.20.apk">Download
+              href="https://github.com/shohei81/miniphant/releases/download/v0.1.21/Miniphant-0.1.21.apk">Download
               the APK</a></p>
           <img class="qr" src="apk-qr.svg" width="132" height="132" alt="A QR code for the APK's download address.">
           <p>Scan it with the phone, open the file, and allow the browser to install it. Google Play Protect may say
@@ -260,6 +266,23 @@
           <p>If you have 0.1.7 or earlier, uninstall it first and connect the phone again afterwards. Later versions
             install over the one you have.</p>
           <p>Then choose <b>Add a phone</b> in Miniphant on the computer and scan the code it shows.</p>
+        </div>
+        <div class="card" id="iphone">
+          <h3>iPhone and iPad</h3>
+          <p class="sub">iOS or iPadOS 17 or later. Without a paid Apple account.</p>
+          <p>Miniphant comes through <b>AltStore</b>, a free app that installs others with your own Apple account. You
+            need a Mac or a Windows computer and about a quarter of an hour, once.</p>
+          <p><b>1.</b> Put AltStore on your device, from <a
+              href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos">a Mac</a> or <a
+              href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows">Windows</a>, and turn on
+            <b>Developer Mode</b> in Settings › Privacy &amp; Security.</p>
+          <p><b>2.</b> On your device, tap this button, and <b>Free</b> beside Miniphant:</p>
+          <p class="actions"><a class="btn"
+              href="altstore://source?url=https://shohei81.github.io/miniphant/altstore.json">Add to AltStore</a></p>
+          <p>Apple lets an app that came this way run for 7 days. AltStore renews it by itself before that, while your
+            computer is on and in the same network. New versions come as updates in AltStore. <a
+              href="https://github.com/shohei81/miniphant/blob/main/docs/install.md#on-an-iphone-or-ipad">Step by
+              step</a>, and other ways.</p>
         </div>
         <div class="card">
           <h3>Linux</h3>
@@ -273,13 +296,6 @@
           <div class="code"><code>brew trust --tap shohei81/tap</code><code>brew install --cask
               shohei81/tap/miniphant-app</code><code>brew install shohei81/tap/miniphant</code></div>
           <p>Homebrew 7 installs from other people's taps once you trust them.</p>
-        </div>
-        <div class="card">
-          <h3>iPhone</h3>
-          <p class="sub">For those who build it themselves.</p>
-          <p>The iOS app is source only: it is built with Xcode and XcodeGen, for the simulator or, with a free
-            personal team, your own phone, and has not been tried that way yet. <a
-              href="https://github.com/shohei81/miniphant/blob/main/ios/README.md">Its README</a> says how.</p>
         </div>
         <div class="card">
           <h3>From source</h3>
