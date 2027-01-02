@@ -1,4 +1,6 @@
 import CoreGraphics
+import Foundation
+import MphantFFI
 
 /// Where a terminal's cells are, in points.
 struct TerminalGrid: Equatable {
@@ -57,6 +59,60 @@ func cellWidths(of text: [Character], cells: Int) -> [Int] {
         guard left > 0, isWide(character) else { return 1 }
         left -= 1
         return 2
+    }
+}
+
+/// What leads to a page in one of a terminal's rows.
+struct TerminalLink: Equatable {
+    let row: Int
+    let cols: Range<Int>
+    let link: URL
+
+    /// Those in `rows`, which are `cols` wide, as `named` finds them in a text. An address
+    /// that goes on in the next row is one.
+    static func all(
+        in rows: [ScreenLine], cols: Int, named: (String) -> [(range: Range<Int>, link: URL)]
+    ) -> [TerminalLink] {
+        var links: [TerminalLink] = []
+        var start = 0
+        while start < rows.count {
+            var end = start + 1
+            while end < rows.count, rows[end - 1].isFull(cols) { end += 1 }
+            let text = rows[start..<end].map { $0.runs.map(\.text).joined() }.joined()
+            let found = named(text)
+            if !found.isEmpty {
+                let places = (start..<end).flatMap { row in
+                    rows[row].places.map { (row: row, cols: $0) }
+                }
+                for page in found where page.range.upperBound <= places.count {
+                    let pieces = Dictionary(grouping: places[page.range], by: \.row)
+                    for (row, cells) in pieces.sorted(by: { $0.key < $1.key }) {
+                        let cols = cells[0].cols.lowerBound..<cells[cells.count - 1].cols.upperBound
+                        links.append(TerminalLink(row: row, cols: cols, link: page.link))
+                    }
+                }
+            }
+            start = end
+        }
+        return links
+    }
+}
+
+extension ScreenLine {
+    /// Its text reaches the edge, so that it may go on in the next one.
+    fileprivate func isFull(_ cols: Int) -> Bool {
+        runs.reduce(0) { $0 + Int($1.cells) } >= cols && runs.last?.text.last?.isWhitespace == false
+    }
+
+    /// The cells of each of its characters.
+    fileprivate var places: [Range<Int>] {
+        var col = 0
+        return runs.flatMap { run in
+            cellWidths(of: Array(run.text), cells: Int(run.cells)).map { width in
+                defer { col += width }
+                return col..<col + width
+            }
+        }
     }
 }
 

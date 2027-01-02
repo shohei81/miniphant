@@ -134,6 +134,7 @@ private struct InlineText: View {
     @Environment(\.textScale) private var textScale
     @Environment(\.ground) private var ground
     @Environment(\.displayScale) private var scale
+    @Environment(\.pageLinks) private var links
     /// Counts the formulas drawn since this appeared, to put them in.
     @ViewState private var drawn = 0
 
@@ -184,7 +185,11 @@ private struct InlineText: View {
                 var words = AttributedString(code)
                 words.font = .system(size: size - 2, design: .monospaced)
                 words.backgroundColor = Color(hex: ground.palette.code)
-                if let link = style.link { words.link = link }
+                if let link = style.link {
+                    words.link = link
+                } else {
+                    words.name(links, code: true)
+                }
                 return text + Text(words)
             case .strong(let children):
                 inner.bold = true
@@ -196,7 +201,12 @@ private struct InlineText: View {
                 inner.strike = true
                 return text + flowing(children, inner)
             case .link(let children, let url):
-                inner.link = url
+                // A file leads somewhere only as a page.
+                if url.scheme == nil || url.isFileURL {
+                    inner.link = links?.place(of: url.absoluteString) == nil ? nil : url
+                } else {
+                    inner.link = url
+                }
                 return text + flowing(children, inner)
             case .math(let latex):
                 guard let picture = formula(latex).picture else {
@@ -222,6 +232,8 @@ private struct InlineText: View {
         if let link = style.link {
             words.link = link
             words.underlineStyle = .single
+        } else {
+            words.name(links)
         }
         return Text(words)
     }
@@ -259,7 +271,7 @@ private struct CodeBlock: View {
             .padding(.horizontal, Space.x12)
             .padding(.top, Space.x4)
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(verbatim: code)
+                LinkedText(code)
                     .type(.code)
                     .foregroundStyle(Theme.ink)
                     .fixedSize()

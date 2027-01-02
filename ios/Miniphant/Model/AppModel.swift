@@ -8,6 +8,7 @@ import Observation
 import SwiftUI
 import UIKit
 import UserNotifications
+import WebKit
 
 /// The machines, what the screens show, and the notifications about what the
 /// machines report.
@@ -35,11 +36,15 @@ final class AppModel {
             if let last = current { preferences.lastSession = last }
             peeks = false
             front = columns.inSight.last.map(Front.screen) ?? .list
+            leavePage(after: oldValue)
         }
     }
     /// The size of the app's window.
     var window = CGSize.zero {
-        didSet { if columns.isOne || columns.fitsList { peeks = false } }
+        didSet {
+            if columns.isOne || columns.fitsList { peeks = false }
+            seePage()
+        }
     }
     /// The list is over what took its room.
     var peeks = false
@@ -54,6 +59,14 @@ final class AppModel {
             if !active { keepDrafts() }
         }
     }
+
+    /// The one page that is open: on show, or left to write about it.
+    var openPage: OpenPage?
+    /// The session whose pages are listed, and whether a key asked for that.
+    var choosesPage: (ref: SessionRef, byKey: Bool)?
+    /// What the pages of each machine keep, apart from those of the others, as all of them
+    /// are at `localhost`. It is gone with the app.
+    @ObservationIgnored private var pageStores: [UUID: WKWebsiteDataStore] = [:]
 
     /// Grows whenever a machine's connection is made anew: terminals have to
     /// be attached again then.
@@ -91,6 +104,8 @@ final class AppModel {
     /// What iOS lets the app run on for behind another one.
     @ObservationIgnored private var leaving = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored private var asleep = false
+    /// Another app is over this one.
+    @ObservationIgnored private var isBehind = false
 
     @ObservationIgnored private let notifier = Notifier()
     @ObservationIgnored private var planner: NotificationPlanner
@@ -256,11 +271,15 @@ final class AppModel {
         }
         // Maybe on another network: now rather than after the backoff.
         reconnectAll()
+        isBehind = false
+        seePage()
     }
 
     /// Behind another app the connections stay for as long as iOS lets this
     /// one run; then they are closed.
     func wentAway() {
+        isBehind = true
+        seePage()
         guard leaving == .invalid else { return }
         leaving = UIApplication.shared.beginBackgroundTask(withName: "connections") { [weak self] in
             MainActor.assumeIsolated { self?.sleep() }
@@ -321,6 +340,7 @@ final class AppModel {
             log.note(String(localized: "Off"), of: machine.id, named: name(of: machine))
             plan { $0.machineGone(machine.id) }
             path.removeAll { $0.session?.machine == machine.id }
+            closePage(of: machine)
         } else if ssh(of: machine) != nil {
             signIn(to: machine)
         } else if let login = SecretStore.logins.text(machine.id) {
@@ -693,6 +713,8 @@ final class AppModel {
         withdrawAsk(of: machine.id)
         saveRecords()
         path.removeAll { $0.machine == machine.id }
+        closePage(of: machine)
+        pageStores[machine.id] = nil
         drafts = drafts.filter { $0.key.machine != machine.id || $0.value.isHomeless }
         keepDrafts()
         readers = readers.filter { $0.key.machine != machine.id }
@@ -752,6 +774,9 @@ final class AppModel {
             self.sortDrafts()
             self.noteAsk(of: machine)
             self.noteWay(to: machine)
+            if self.openPage?.session.machine == machine.id {
+                self.openPage?.connection(machine.state == .connected)
+            }
             if !self.isOff(machine) {
                 self.log.note(machine.logText, of: machine.id, named: self.name(of: machine))
             }
@@ -778,6 +803,13 @@ final class AppModel {
             self.sortDrafts()
             for (ref, open) in self.opened where ref.machine == machine.id {
                 open.last = machine.session(id: ref.session) ?? open.last
+            }
+            if let page = self.openPage, page.session.machine == machine.id {
+                if let session = machine.session(id: page.session.session) {
+                    page.hears(session)
+                } else {
+                    self.closePage(of: machine)
+                }
             }
             let snapshot = Self.snapshot(of: machine)
             self.plan { $0.sessions(sessions.map(Self.snapshot(of:)), on: snapshot) }
@@ -1041,6 +1073,35 @@ final class AppModel {
             opened[ref] = nil
         }
     }
+
+    // MARK: - Pages
+
+    func pageStore(of machine: UUID) -> WKWebsiteDataStore {
+        if let store = pageStores[machine] { return store }
+        let store = WKWebsiteDataStore.nonPersistent()
+        pageStores[machine] = store
+        return store
+    }
+
+    private func closePage(of machine: HubSession) {
+        guard openPage?.session.machine == machine.id else { return }
+        openPage?.close()
+        openPage = nil
+    }
+
+    /// Whoever goes back from a page is through with it. Left for something else, or to
+    /// write about it, it stays for a while.
+    private func leavePage(after before: [Screen]) {
+        if let page = openPage, !page.waits, before.contains(.page(page.session)),
+            !path.contains(.page(page.session)), before.starts(with: path)
+        {
+            page.close()
+            openPage = nil
+        }
+        seePage()
+    }
+
+    private func seePage() { openPage?.seen(!isBehind && pageInSight != nil) }
 
     private func forgetAnswered(on machine: HubSession) {
         let waits = Set(machine.sessions.filter { $0.status == .blocked }.map(\.id))

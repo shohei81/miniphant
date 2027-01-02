@@ -72,6 +72,8 @@ targets:
       - package: MiniphantShared
         product: ConnectionRules
       - package: MiniphantShared
+        product: PageRules
+      - package: MiniphantShared
         product: UsageRules
     info:
       path: Miniphant/Info.plist

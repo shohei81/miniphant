@@ -81,6 +81,16 @@
         }
       }
     },
+    "%@ says" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ からのメッセージ"
+          }
+        }
+      }
+    },
     "%@ shows another key than before. It was set up anew, or something else answers in its place. Nothing was sent to it." : {
       "localizations" : {
         "ja" : {
@@ -1005,12 +1015,52 @@
         }
       }
     },
+    "As on a computer" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パソコンの幅で表示"
+          }
+        }
+      }
+    },
+    "As on a phone" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スマホの幅で表示"
+          }
+        }
+      }
+    },
     "As on the desktop" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "デスクトップと同じ"
+          }
+        }
+      }
+    },
+    "Ask the agent to show its page: it appears here." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントに「ページを表示して」と頼むと、ここに出ます。"
+          }
+        }
+      }
+    },
+    "Ask the agent to start it" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントに起動を頼む"
           }
         }
       }
@@ -1943,6 +1993,16 @@
         }
       }
     },
+    "Copy the address" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アドレスをコピー"
+          }
+        }
+      }
+    },
     "Copy the command" : {
       "localizations" : {
         "ja" : {
@@ -2379,6 +2439,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "数式: %1$@"
+          }
+        }
+      }
+    },
+    "Forward" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "進む"
+          }
+        }
+      }
+    },
+    "Forward in the page" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ページを進む"
           }
         }
       }
@@ -3199,6 +3279,16 @@
         }
       }
     },
+    "Load it again?" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "もう一度読み込みますか？"
+          }
+        }
+      }
+    },
     "Load the picture from %@" : {
       "localizations" : {
         "ja" : {
@@ -3757,6 +3847,16 @@
         }
       }
     },
+    "Nothing answers at %@." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ から応答がありません。"
+          }
+        }
+      }
+    },
     "Notices" : {
       "localizations" : {
         "ja" : {
@@ -3853,6 +3953,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "オフ"
+          }
+        }
+      }
+    },
+    "OK" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
           }
         }
       }
@@ -4157,6 +4267,16 @@
         }
       }
     },
+    "Open a page" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ページを開く"
+          }
+        }
+      }
+    },
     "Open a shell" : {
       "localizations" : {
         "ja" : {
@@ -4287,6 +4407,16 @@
         }
       }
     },
+    "Open the page" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ページを開く"
+          }
+        }
+      }
+    },
     "Opening the terminal…" : {
       "localizations" : {
         "ja" : {
@@ -4337,6 +4467,16 @@
         }
       }
     },
+    "Other pages" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかのページ"
+          }
+        }
+      }
+    },
     "Otherwise it begins a new line" : {
       "localizations" : {
         "ja" : {
@@ -4373,6 +4513,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tailscale経由"
+          }
+        }
+      }
+    },
+    "Pages" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ページ"
           }
         }
       }
@@ -4609,6 +4759,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "続ける"
+          }
+        }
+      }
+    },
+    "Quiet until it loads again" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次に読み込むまで表示しない"
           }
         }
       }
@@ -4909,6 +5069,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拒否"
+          }
+        }
+      }
+    },
+    "Reload" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再読み込み"
+          }
+        }
+      }
+    },
+    "Reload the page" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ページを再読み込み"
           }
         }
       }
@@ -5297,6 +5477,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "検索、またはパスを入力"
+          }
+        }
+      }
+    },
+    "Search, or type a port or an address" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "検索、またはポートやアドレスを入力"
           }
         }
       }
@@ -5801,6 +5991,16 @@
         }
       }
     },
+    "Start the server for %@ again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ のサーバーをもう一度起動して。"
+          }
+        }
+      }
+    },
     "Starting…" : {
       "localizations" : {
         "ja" : {
@@ -5947,6 +6147,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "知らせる内容"
+          }
+        }
+      }
+    },
+    "Tell the agent" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントに伝える"
           }
         }
       }
@@ -6191,6 +6401,16 @@
         }
       }
     },
+    "The machine did not send it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マシンから届きませんでした。"
+          }
+        }
+      }
+    },
     "The marks of the agents belong to their owners." : {
       "localizations" : {
         "ja" : {
@@ -6227,6 +6447,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@に登録されたほかのマシンも追加しました。"
+          }
+        }
+      }
+    },
+    "The page as on a phone or a computer" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ページをスマホやパソコンの幅で表示"
+          }
+        }
+      }
+    },
+    "The page stopped." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ページが停止しました。"
           }
         }
       }
@@ -6721,6 +6961,16 @@
         }
       }
     },
+    "To open pages here, connect again with a code for May type." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ページをここで開くには、「操作」のコードで接続し直してください。"
+          }
+        }
+      }
+    },
     "To reach %@, check:" : {
       "localizations" : {
         "ja" : {
@@ -6889,6 +7139,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更新"
+          }
+        }
+      }
+    },
+    "Update Miniphant on %@ to open this page here." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@のMiniphantを更新すると、このページをここで開けます。"
           }
         }
       }

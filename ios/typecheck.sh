@@ -88,7 +88,7 @@ if [ -n "$run_tests" ]; then
 fi
 
 module MphantFFI mphant_ffi "$out/bindgen/mphant_ffi.swift"
-rules="NotificationRules ConnectionRules UsageRules"
+rules="NotificationRules ConnectionRules PageRules UsageRules"
 for name in $rules; do
     module "$name" "" "$repo/apple/Sources/$name"/*.swift
 done

@@ -59,7 +59,8 @@ struct Spinner: View {
 
     var body: some View {
         TimelineView(.animation(paused: still)) { context in
-            let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9)
+            let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(
+                dividingBy: 0.9)
             ZStack {
                 Circle().stroke(Theme.fillPressed, lineWidth: 1.75)
                 Circle().trim(from: 0, to: 0.27)
@@ -612,7 +613,10 @@ struct IconButton: View {
     var size: CGFloat = 22
     let action: () -> Void
 
-    init(_ symbol: Symbol, _ label: LocalizedStringKey, size: CGFloat = 22, action: @escaping () -> Void) {
+    init(
+        _ symbol: Symbol, _ label: LocalizedStringKey, size: CGFloat = 22,
+        action: @escaping () -> Void
+    ) {
         self.symbol = symbol
         self.label = label
         self.size = size
@@ -684,7 +688,9 @@ struct ChipLabel: View {
     var body: some View {
         HStack(spacing: Space.x6) {
             if let symbol { Icon(symbol, size: 16) }
-            if let label { Text(verbatim: label).type(selected ? .controlStrong : .control).lineLimit(1) }
+            if let label {
+                Text(verbatim: label).type(selected ? .controlStrong : .control).lineLimit(1)
+            }
             if let leads { Icon(leads, size: 14) }
         }
         .foregroundStyle(selected ? Theme.ink : Theme.secondary)
@@ -922,10 +928,13 @@ struct BackButton: View {
 private struct SwipesBack: UIViewControllerRepresentable {
     /// Of its column.
     let isFirst: Bool
+    /// What is on the page goes back by it first.
+    let isTaken: Bool
 
     func makeUIViewController(context: Context) -> Controller { Controller() }
     func updateUIViewController(_ controller: Controller, context: Context) {
         controller.isFirst = isFirst
+        controller.isTaken = isTaken
     }
 
     final class Controller: UIViewController, UIGestureRecognizerDelegate {
@@ -935,10 +944,11 @@ private struct SwipesBack: UIViewControllerRepresentable {
         }
 
         var isFirst = false
+        var isTaken = false
 
         func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
             // On the first page there is nowhere to go, and trying hangs.
-            !isFirst && (navigationController?.viewControllers.count ?? 0) > 1
+            !isFirst && !isTaken && (navigationController?.viewControllers.count ?? 0) > 1
         }
 
         /// Not only once nothing below wants the touch any more.
@@ -953,6 +963,7 @@ private struct Page<Title: View>: ViewModifier {
     /// `nil` on the first pages.
     let back: Symbol?
     let goBack: (() -> Void)?
+    let keepsSwipe: Bool
     let title: Title
     @Environment(\.palette) private var palette
     @Environment(\.column) private var column
@@ -969,7 +980,8 @@ private struct Page<Title: View>: ViewModifier {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { Rectangle().fill(Theme.background).ignoresSafeArea() }
             .background {
-                SwipesBack(isFirst: isFirst).frame(width: 0, height: 0).accessibilityHidden(true)
+                SwipesBack(isFirst: isFirst, isTaken: keepsSwipe).frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
             }
             .toolbarBackground(Color(hex: palette.background), for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
@@ -1001,11 +1013,13 @@ private struct Page<Title: View>: ViewModifier {
 }
 
 extension View {
-    /// A page on the app's ground, under a header of the same colour.
+    /// A page on the app's ground, under a header of the same colour. `keepsSwipe`: the
+    /// swipe from the edge is for what is on it.
     func page<Title: View>(
-        back: Symbol? = .chevronLeft, goBack: (() -> Void)? = nil, @ViewBuilder title: () -> Title
+        back: Symbol? = .chevronLeft, keepsSwipe: Bool = false, goBack: (() -> Void)? = nil,
+        @ViewBuilder title: () -> Title
     ) -> some View {
-        modifier(Page(back: back, goBack: goBack, title: title()))
+        modifier(Page(back: back, goBack: goBack, keepsSwipe: keepsSwipe, title: title()))
     }
 
     func page(_ title: String, detail: String? = nil, back: Symbol? = .chevronLeft) -> some View {

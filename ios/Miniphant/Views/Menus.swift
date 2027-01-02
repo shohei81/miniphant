@@ -37,6 +37,21 @@ struct Menus: Commands {
             MenuItem(model: model, title: "Find file", key: "p", isOn: \.hasSession) {
                 $0.findFile()
             }
+            Divider()
+            MenuItem(model: model, title: "Open a page", key: "o", isOn: \.canOpenPage) {
+                $0.choosePage()
+            }
+            MenuItem(
+                model: model, title: "Reload the page", key: "r", isOn: { $0.pageInSight != nil }
+            ) { $0.pageInSight?.reload() }
+            MenuItem(
+                model: model, title: "The page as on a phone or a computer", key: "r",
+                [.command, .control], isOn: \.canReadPage
+            ) { $0.turnPage() }
+            MenuItem(
+                model: model, title: "Tell the agent", key: "m", [.command, .option],
+                isOn: \.canTellPage
+            ) { $0.tellPage() }
         }
         CommandMenu("Go") {
             MenuItem(
@@ -45,8 +60,14 @@ struct Menus: Commands {
             ) { $0.toggleList() }
             Divider()
             MenuItem(model: model, title: "Back", key: "[", isOn: \.canGoBack) { $0.goBack() }
+            MenuItem(
+                model: model, title: "Forward in the page", key: "]", isOn: \.canGoForward
+            ) { $0.goForward() }
             // What is being composed is the input method's to give up.
-            MenuItem(model: model, title: "Back, one step", key: .escape, []) {
+            MenuItem(
+                model: model, title: "Back, one step", key: .escape, [],
+                isOn: { !$0.writesInPage }
+            ) {
                 if (UIResponder.first as? any UITextInput)?.markedTextRange == nil { $0.escape() }
             }
             Divider()

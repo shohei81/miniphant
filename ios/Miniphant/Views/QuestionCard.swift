@@ -547,6 +547,8 @@ struct CodeLines: View {
     /// Text to select has to be the text itself; other text breaks where it
     /// is easier to read.
     var selectable = true
+    /// The addresses of the session's machine in it lead to their pages.
+    var links = false
     /// The room over the first line and under the last.
     static let edge = Space.x8
 
@@ -566,9 +568,15 @@ struct CodeLines: View {
                 let shown = block.lines.map {
                     $0.isEmpty ? " " : selectable ? $0 : unbroken($0)
                 }
-                let text = Text(verbatim: shown.joined(separator: "\n"))
+                let text = shown.joined(separator: "\n")
                 Group {
-                    if selectable { text.textSelection(.enabled) } else { text }
+                    if links {
+                        LinkedText(text).textSelection(.enabled)
+                    } else if selectable {
+                        Text(verbatim: text).textSelection(.enabled)
+                    } else {
+                        Text(verbatim: text)
+                    }
                 }
                 .type(.mono)
                 .foregroundStyle(Theme.ink)

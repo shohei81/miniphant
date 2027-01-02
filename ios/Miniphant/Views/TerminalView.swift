@@ -15,6 +15,8 @@ struct TerminalView: UIViewRepresentable {
     /// The user did something to the terminal here.
     var touched: () -> Void = {}
     @Environment(\.ground) private var ground
+    @Environment(\.pageLinks) private var links
+    @Environment(\.openURL) private var openURL
 
     /// The text sizes a pinch reaches.
     static let sizes: ClosedRange<CGFloat> = 6...22
@@ -30,6 +32,9 @@ struct TerminalView: UIViewRepresentable {
         view.onFontSize = { fontSize = $0 }
         view.onTyping = { if typing != $0 { typing = $0 } }
         view.onTouch = touched
+        // A dialog of the agent is over whatever a page would come beside.
+        view.named = rows == nil ? links.map { links in { links.named(in: $0, code: false) } } : nil
+        view.onLink = { openURL($0) }
         view.show(area: rows, fontSize: fontSize, ground: ground)
         view.setTyping(typing)
     }
@@ -60,6 +65,9 @@ final class TerminalScroll: UIScrollView, UIScrollViewDelegate,
     var onFontSize: ((CGFloat) -> Void)?
     var onTyping: ((Bool) -> Void)?
     var onTouch: (() -> Void)?
+    /// Finds the pages of the session's machine that a text names.
+    var named: ((String) -> [(range: Range<Int>, link: URL)])?
+    var onLink: ((URL) -> Void)?
 
     init(live: LiveTerminal) {
         self.live = live
@@ -177,7 +185,12 @@ final class TerminalScroll: UIScrollView, UIScrollViewDelegate,
             shown.isEmpty
             ? []
             : live.screen?.rows(
-                first: UInt32(lines.lowerBound + shown.lowerBound), count: UInt32(shown.count)) ?? []
+                first: UInt32(lines.lowerBound + shown.lowerBound), count: UInt32(shown.count))
+                ?? []
+        canvas.links =
+            named.map {
+                TerminalLink.all(in: canvas.rows, cols: Int(live.state?.cols ?? 0), named: $0)
+            } ?? []
         let place = cursor(in: lines)
         canvas.cursor = place.flatMap { place in
             // Not by what is `shown`: the screen may have shrunk before its
@@ -214,9 +227,13 @@ final class TerminalScroll: UIScrollView, UIScrollViewDelegate,
 
     // MARK: - Touch
 
-    @objc private func tapped() {
+    @objc private func tapped(_ tap: UITapGestureRecognizer) {
         onTouch?()
-        onTyping?(true)
+        if let link = canvas.link(at: tap.location(in: canvas)) {
+            onLink?(link)
+        } else {
+            onTyping?(true)
+        }
     }
 
     @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
@@ -238,7 +255,9 @@ final class TerminalScroll: UIScrollView, UIScrollViewDelegate,
         _ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
         suggestedActions: [UIMenuElement]
     ) -> UIMenu? {
-        let copy = UIAction(title: String(localized: "Copy"), image: UIImage(named: Symbol.copy.rawValue)) {
+        let copy = UIAction(
+            title: String(localized: "Copy"), image: UIImage(named: Symbol.copy.rawValue)
+        ) {
             [weak self] _ in
             UIPasteboard.general.string = self?.canvas.text
         }
@@ -318,8 +337,9 @@ struct TerminalFont {
     init(size: CGFloat) {
         func font(_ weight: UIFont.Weight, _ italic: Bool) -> UIFont {
             let font = UIFont.monospacedSystemFont(ofSize: size, weight: weight)
-            guard italic, let slanted = font.fontDescriptor.withSymbolicTraits(
-                font.fontDescriptor.symbolicTraits.union(.traitItalic))
+            guard italic,
+                let slanted = font.fontDescriptor.withSymbolicTraits(
+                    font.fontDescriptor.symbolicTraits.union(.traitItalic))
             else { return font }
             return UIFont(descriptor: slanted, size: size)
         }
@@ -350,6 +370,8 @@ final class TerminalCanvas: UIView {
 
     var rows: [ScreenLine] = []
     var cursor: Cursor?
+    /// In `rows`.
+    var links: [TerminalLink] = []
     var origin = CGPoint.zero
     var font = TerminalFont(size: TerminalView.defaultSize) {
         didSet { lines = [:] }
@@ -380,6 +402,21 @@ final class TerminalCanvas: UIView {
     /// What is in sight, as text.
     var text: String { plainText(rows) }
 
+    /// Where the cells of a link are.
+    private func frame(of link: TerminalLink) -> CGRect {
+        CGRect(
+            x: origin.x + CGFloat(link.cols.lowerBound) * font.cell.width,
+            y: origin.y + CGFloat(link.row) * font.cell.height,
+            width: CGFloat(link.cols.count) * font.cell.width, height: font.cell.height)
+    }
+
+    /// The link a finger means: its rows are lower than that is.
+    func link(at point: CGPoint) -> URL? {
+        let near = links.map { ($0.link, frame(of: $0)) }
+            .filter { $0.1.insetBy(dx: -12, dy: -12).contains(point) }
+        return near.min { abs($0.1.midY - point.y) < abs($1.1.midY - point.y) }?.0
+    }
+
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
         palette.background.setFill()
@@ -391,10 +428,19 @@ final class TerminalCanvas: UIView {
             for run in row.runs {
                 let cells = Int(run.cells)
                 let x = origin.x + CGFloat(col) * cell.width
-                let frame = CGRect(x: x, y: y, width: CGFloat(cells) * cell.width, height: cell.height)
+                let frame = CGRect(
+                    x: x, y: y, width: CGFloat(cells) * cell.width, height: cell.height)
                 if frame.maxX > 0, frame.minX < bounds.width { draw(run, in: frame, context) }
                 col += cells
             }
+        }
+        palette.foreground.setFill()
+        for link in links {
+            let frame = frame(of: link)
+            context.fill(
+                CGRect(
+                    x: frame.minX, y: frame.minY + font.ascent + 1.5, width: frame.width, height: 1)
+            )
         }
         if let cursor { draw(cursor, context) }
     }
@@ -422,7 +468,8 @@ final class TerminalCanvas: UIView {
         if run.underline {
             context.fill(
                 CGRect(
-                    x: frame.minX, y: frame.minY + font.ascent + 1.5, width: frame.width, height: 1))
+                    x: frame.minX, y: frame.minY + font.ascent + 1.5, width: frame.width, height: 1)
+            )
         }
         if run.strike {
             context.fill(CGRect(x: frame.minX, y: frame.midY, width: frame.width, height: 1))

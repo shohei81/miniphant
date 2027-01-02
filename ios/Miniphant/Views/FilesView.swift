@@ -12,6 +12,7 @@ struct FilesView: View {
     let state: FilesState
     @ViewState private var folder: Folder?
     @ViewState private var failure: String?
+    @Environment(\.pageLinks) private var links
 
     private var path: String { state.path }
 
@@ -20,7 +21,7 @@ struct FilesView: View {
             if state.searches {
                 FileSearch(machine: machine, session: session, state: state) {
                     state.path = (($0 as NSString).deletingLastPathComponent)
-                    state.opened = FilesState.Opened(path: $0, line: $1)
+                    show($0, line: $1)
                     state.searches = false
                 }
             } else {
@@ -112,7 +113,16 @@ struct FilesView: View {
         if entry.kind == .folder {
             state.path = target
         } else {
-            state.opened = FilesState.Opened(path: target)
+            show(target)
+        }
+    }
+
+    /// An HTML file as the page it is, unless a line of it is meant.
+    private func show(_ path: String, line: UInt32? = nil) {
+        if line == nil, let links, let page = links.place(of: path), page.isFile {
+            links.open(page)
+        } else {
+            state.opened = FilesState.Opened(path: path, line: line)
         }
     }
 
@@ -333,8 +343,8 @@ struct FileTextView: View {
                 Button(reading.showsSource ? "Preview" : "Source") {
                     reading.showsSource.toggle()
                 }
-                    .type(.control).foregroundStyle(Theme.secondary)
-                    .padding(.horizontal, Space.x16).frame(minHeight: Size.field)
+                .type(.control).foregroundStyle(Theme.secondary)
+                .padding(.horizontal, Space.x16).frame(minHeight: Size.field)
             }
             if drawn, !reading.showsSource, line == nil {
                 ScrollView {
@@ -357,7 +367,7 @@ struct FileTextView: View {
             Text(verbatim: "\(index + 1)")
                 .foregroundStyle(Theme.tertiary)
                 .frame(width: 36, alignment: .trailing)
-            Text(verbatim: lines[index].isEmpty ? " " : lines[index])
+            LinkedText(lines[index].isEmpty ? " " : lines[index])
                 .foregroundStyle(Theme.ink)
                 .textSelection(.enabled)
                 .fixedSize()
@@ -382,7 +392,9 @@ struct FileTextView: View {
             // A short one stands at the top of an iPad's tall page, not in its middle.
             .defaultScrollAnchor(UIDevice.current.userInterfaceIdiom == .pad ? .topLeading : nil)
             .onAppear {
-                if let line, reading.source.above == 0 { reader.scrollTo(Int(line) - 1, anchor: UnitPoint(x: 0, y: 0.4)) }
+                if let line, reading.source.above == 0 {
+                    reader.scrollTo(Int(line) - 1, anchor: UnitPoint(x: 0, y: 0.4))
+                }
             }
         }
     }

@@ -12,6 +12,8 @@ final class OpenSession {
     let live = LiveTerminal()
     let search = ConversationSearch()
     let subagents = Subagents()
+    /// What programs of the session served when that was asked for last.
+    var served: [Page] = []
     /// What was last heard of it, for when it has ended.
     @ObservationIgnored var last: Session?
     /// The agent's field has been gone for longer than a change of screens.

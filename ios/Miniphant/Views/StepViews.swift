@@ -110,6 +110,7 @@ struct StepSheet: View {
     let from: Screen
     @Environment(\.dismiss) private var dismiss
     @Environment(\.agentWaits) private var waits
+    @Environment(\.pageLinks) private var links
     @ViewState private var detail: StepDetail?
     @ViewState private var failure: String?
 
@@ -138,6 +139,13 @@ struct StepSheet: View {
                         }
                         .watchesSubagents(of: session, open, model)
                     }
+                    if let links, let page = step.step?.target.flatMap(links.place), page.isFile {
+                        Button("Open the page") {
+                            dismiss()
+                            links.open(page)
+                        }
+                        .buttonStyle(.smallPill)
+                    }
                     if let failure {
                         ErrorLine(text: failure)
                     } else if let detail {
@@ -164,6 +172,7 @@ struct StepSheet: View {
                 .padding(.bottom, Space.x24)
             }
         }
+        .opensPages(links?.leaving { dismiss() })
         .sheetPage(detents: [.medium, .large])
         // Again when it ends: then its output is there.
         .task(id: step.done) {
@@ -202,7 +211,7 @@ struct StepSheet: View {
             SectionHeader(text: title) { CopyIcon(text: text) }
             CodeLines(
                 lines: text.split(separator: "\n", omittingEmptySubsequences: false).map(
-                    String.init)
+                    String.init), links: true
             )
             .background(Theme.code, in: RoundedRectangle(cornerRadius: Radius.control))
         }
@@ -314,7 +323,8 @@ struct ExecutionPage: View {
         .sheet(item: $state.opened) { opened in
             if let step = chat.messages.first(where: { $0.seq == opened.id }) {
                 StepSheet(
-                    model: model, session: session, open: open, conversation: session.id, step: step,
+                    model: model, session: session, open: open, conversation: session.id,
+                    step: step,
                     from: .execution(open.ref)
                 )
             }

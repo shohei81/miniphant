@@ -211,7 +211,9 @@ struct ConversationView: View {
             }
             .onChange(of: current) { _, current in
                 // The words may be in a fold.
-                if let current, let entry = entry(with: current, among: entries), case .folded = entry {
+                if let current, let entry = entry(with: current, among: entries),
+                    case .folded = entry
+                {
                     open(entry).wrappedValue = true
                 }
             }
@@ -471,7 +473,7 @@ private struct Bubble: View {
     let text: String
 
     var body: some View {
-        Text(verbatim: text)
+        LinkedText(text)
             .type(.content)
             .foregroundStyle(Theme.ink)
             .padding(.horizontal, Space.x14)

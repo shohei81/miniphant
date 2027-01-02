@@ -523,9 +523,14 @@ private struct Parser {
         // `src/relay.rs:12` has something like a scheme, but no scheme has a dot.
         let scheme = address.prefix { $0 != ":" }.lowercased()
         // A file of the machine, which leads nowhere from here: what it is
-        // called is enough.
-        if !address.contains(":") || scheme.contains(where: { "./".contains($0) }) || scheme == "file" {
-            return address.isEmpty ? nil : (label, end + 1)
+        // called is enough. An HTML file may be a page.
+        if !address.contains(":") || scheme.contains(where: { "./".contains($0) })
+            || scheme == "file"
+        {
+            guard !address.isEmpty else { return nil }
+            let isPage = address.contains(/(?i)\.x?html?([?#].*)?$/)
+            if isPage, let url = URL(string: address) { return ([.link(label, url)], end + 1) }
+            return (label, end + 1)
         }
         // Nothing but ordinary web and mail links can be tapped.
         guard ["https", "http", "mailto"].contains(scheme), let url = URL(string: address) else {

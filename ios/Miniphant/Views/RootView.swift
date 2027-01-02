@@ -35,6 +35,13 @@ struct RootView: View {
             }
             .ignoresSafeArea()
         }
+        .sheet(
+            isPresented: Binding {
+                model.choosesPage != nil
+            } set: {
+                if !$0 { model.choosesPage = nil }
+            }
+        ) { pages }
         .dressed(model.preferences)
         .onChange(of: columns.inSight) { model.frontChanged() }
         .onChange(of: model.awaited, initial: true) { _, last in
@@ -43,6 +50,17 @@ struct RootView: View {
         .onChange(of: model.devices.untold) { before, now in
             for news in now where !before.contains(news) {
                 AccessibilityNotification.Announcement(News.text(of: news)).post()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var pages: some View {
+        if let (ref, byKey) = model.choosesPage, let machine = model.machine(id: ref.machine),
+            let session = machine.session(id: ref.session)
+        {
+            PagesSheet(machine: machine, session: session, takesKeyboard: byKey) {
+                model.open($0, of: ref, from: .session(ref))
             }
         }
     }
@@ -62,8 +80,10 @@ struct RootView: View {
             }
             .navigationDestination(for: Screen.self) { ScreenView(model: model, screen: $0) }
         }
-        .frame(maxWidth: model.machines.isEmpty && Columns.hasRoom(model.window)
-                ? Size.alone : .infinity)
+        .frame(
+            maxWidth: model.machines.isEmpty && Columns.hasRoom(model.window)
+                ? Size.alone : .infinity
+        )
         .frame(maxWidth: .infinity)
     }
 
@@ -288,7 +308,7 @@ private struct ScreenView: View {
     private var page: some View {
         switch screen {
         case .session(let ref), .terminal(let ref), .execution(let ref), .files(let ref),
-            .changes(let ref), .subagents(let ref), .subagent(let ref, _):
+            .changes(let ref), .page(let ref), .subagents(let ref), .subagent(let ref, _):
             if let machine = model.machine(id: ref.machine) {
                 if let session = machine.session(id: ref.session) {
                     SessionPage(model: model, machine: machine, session: session, screen: screen)

@@ -50,6 +50,8 @@ struct SessionPage: View {
                     DiffView(
                         machine: machine, session: session,
                         state: open.state(of: screen) { ChangesState() })
+                case .page:
+                    PageScreen(model: model, machine: machine, session: session)
                 default:
                     SessionTerminalPage(
                         model: model, machine: machine, session: session, open: open,
@@ -59,6 +61,7 @@ struct SessionPage: View {
                 Color.clear
             }
         }
+        .opensPages(model.links(on: screen, of: session, on: machine))
         .environment(\.sessionFiles, SessionFiles(machine: machine, session: session.id))
         .environment(\.agentWaits, session.status == .blocked)
         .onAppear { if open == nil { open = model.open(ref, on: machine) } }
@@ -122,6 +125,9 @@ struct SessionMenu: View {
                     Text(verbatim: "+\(changes.added) −\(changes.removed)")
                 }
                 Image(menu: .fileDiff)
+            }
+            if machine.showsPages {
+                Button("Pages", symbol: .globe) { model.choosesPage = (ref, byKey: false) }
             }
             if !session.chat {
                 Button("New shell here", symbol: .plus) {
@@ -340,6 +346,7 @@ private struct ConversationPage: View {
             }
             // The reason was read.
             .onDisappear { draft.problem = nil }
+            .watchesPages(of: session, open, model)
             .sensoryFeedback(.success, trigger: reader.answers.count)
             .sensoryFeedback(.warning, trigger: session.status) { _, now in now == .blocked }
     }
@@ -380,12 +387,14 @@ private struct ConversationPage: View {
                     ? nil
                     : { message in Task { await model.takeBack(message, to: ref, on: machine) } },
                 subagents: session.subagents == 0
-                    ? nil : (session.subagents, { model.open(.subagents(ref), from: .session(ref)) }),
+                    ? nil
+                    : (session.subagents, { model.open(.subagents(ref), from: .session(ref)) }),
                 openStep: { step = OpenedStep(id: $0.seq) })
             if let failure = dialogs.failure ?? draft.problem {
                 ErrorLine(text: failure).padding(.horizontal, Space.x16)
                     .measured(Size.conversation + 2 * Space.x16)
             }
+            PageChips(model: model, open: open).measured(Size.conversation + 2 * Space.x16)
             if showsCard {
                 card.measured(Size.conversation + 2 * Space.x16)
             } else {

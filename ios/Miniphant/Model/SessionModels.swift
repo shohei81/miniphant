@@ -79,6 +79,8 @@ enum Screen: Hashable {
     case subagent(SessionRef, id: String)
     case files(SessionRef)
     case changes(SessionRef)
+    /// What `OpenPage` has of the session.
+    case page(SessionRef)
     /// On `machine` and in `folder` where they are given.
     case newSession(machine: UUID?, folder: String?)
     /// Those that agents kept; `query` is looked for first.
@@ -117,7 +119,7 @@ enum Screen: Hashable {
     var session: SessionRef? {
         switch self {
         case .session(let ref), .terminal(let ref), .execution(let ref), .files(let ref),
-            .changes(let ref), .subagents(let ref), .subagent(let ref, _):
+            .changes(let ref), .page(let ref), .subagents(let ref), .subagent(let ref, _):
             ref
         default: nil
         }

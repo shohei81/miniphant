@@ -111,6 +111,44 @@ extension AppModel {
         open(ref, on: machine).state(of: screen) { FilesState() }.searches = true
     }
 
+    // MARK: - Pages
+
+    var canOpenPage: Bool { open?.machine.showsPages == true && controlled }
+
+    /// The list of pages, to choose from or to type one.
+    func choosePage() { choosesPage = current.map { ($0, byKey: true) } }
+
+    /// The page in sight, once it is there.
+    private var readPage: OpenPage? { pageInSight.flatMap { $0.state == .here ? $0 : nil } }
+
+    var canReadPage: Bool { readPage != nil }
+
+    /// Like one on a phone or on a computer, and back.
+    func turnPage() {
+        guard let page = readPage else { return }
+        page.lay(page.width == .own ? width(for: page) : .own)
+    }
+
+    var canTellPage: Bool {
+        readPage.flatMap { agent(for: $0.session) }.map { machine(id: $0.machine)?.control == true }
+            ?? false
+    }
+
+    func tellPage() {
+        guard let page = readPage else { return }
+        Task { await tell(of: page) }
+    }
+
+    /// The keys go to what is on the page: letters, arrows and `Esc` are its own.
+    var writesInPage: Bool {
+        guard let page = readPage else { return false }
+        return front == .screen(.page(page.session))
+    }
+
+    var canGoForward: Bool { readPage?.canGoForward == true }
+
+    func goForward() { readPage?.goForward() }
+
     // MARK: - Searching
 
     /// Looks for words on the page the keys go to, else in the conversation.
@@ -122,6 +160,9 @@ extension AppModel {
         for page in pages.reversed() {
             switch page {
             case .files: return { self.findFile() }
+            case .page:
+                guard let find = readPage?.web?.findInteraction else { continue }
+                return { find.presentFindNavigator(showingReplace: false) }
             case .subagent:
                 let state = open(ref, on: machine).state(of: page) { SubagentState() }
                 return { state.search.isOpen = true }
@@ -145,7 +186,11 @@ extension AppModel {
         columns.isOne ? !path.isEmpty : path.count > 1 || path.first?.isSession == false
     }
 
-    func goBack() { if canGoBack { path.removeLast() } }
+    /// In the page first, as long as that leads back.
+    func goBack() {
+        if let page = readPage, page.canGoBack { return page.goBack() }
+        if canGoBack { path.removeLast() }
+    }
 
     var hasBeside: Bool {
         path.firstIndex(where: \.isSession).map { $0 + 1 < path.count } ?? false
@@ -227,7 +272,7 @@ extension AppModel {
 
     /// Has the keys go there. What has no text to write in leaves the keyboard
     /// without a place, so that nothing is written into another column.
-    private func call(_ front: Front) {
+    func call(_ front: Front) {
         UIResponder.first?.resignFirstResponder()
         self.front = front
         called = front
